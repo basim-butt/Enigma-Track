@@ -1,0 +1,56 @@
+{
+  "expo": {
+    "name": "Enigma Track",
+    "slug": "enigma-track",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#F6F7F9"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.enigmatrack.app",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Enigma Track uses your location to center the live fleet map and manage geofences.",
+        "NSMicrophoneUsageDescription": "Enigma Track uses the microphone for Urdu and English voice queries.",
+        "NSSpeechRecognitionUsageDescription": "Enigma Track uses speech recognition to answer vehicle status questions."
+      },
+      "config": {
+        "googleMapsApiKey": "YOUR_IOS_GOOGLE_MAPS_API_KEY"
+      }
+    },
+    "android": {
+      "package": "com.enigmatrack.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#F6F7F9",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "RECORD_AUDIO"
+      ],
+      "config": {
+        "googleMaps": {
+          "apiKey": "YOUR_ANDROID_GOOGLE_MAPS_API_KEY"
+        }
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "777f97f1-a9d9-46c8-aa36-041b9fcd18ae"
+      }
+    },
+    "owner": "basimbutt"
+  }
+}
