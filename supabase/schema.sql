@@ -66,6 +66,7 @@ create table if not exists public.vehicles (
   last_updated_iso timestamptz not null default now()
 );
 alter table public.vehicles add column if not exists imei text;
+create unique index if not exists vehicles_imei_unique_idx on public.vehicles (imei) where imei is not null;
 alter table public.vehicles add column if not exists device_model text not null default 'GT06';
 alter table public.vehicles add column if not exists sim_number text not null default '';
 
@@ -126,6 +127,12 @@ create table if not exists public.admin_users (
   created_at timestamptz not null default now()
 );
 
+-- Grant table & sequence access to anon and authenticated roles (required by PostgREST / Supabase API)
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to anon, authenticated;
+grant usage, select on all sequences in schema public to anon, authenticated;
+alter default privileges in schema public grant select, insert, update, delete on tables to anon, authenticated;
+
 -- Enable Row Level Security (permissive starter policies; tighten with auth.uid() when adding Supabase Auth login)
 alter table public.profiles enable row level security;
 alter table public.user_settings enable row level security;
@@ -142,8 +149,9 @@ declare
 begin
   foreach tbl in array array['profiles','user_settings','vehicles','geofences','alerts','oil_changes','fuel_prices','admin_users']
   loop
+    execute format('alter table public.%I replica identity full', tbl);
     execute format('drop policy if exists "Allow anon all %I" on public.%I', tbl, tbl);
-    execute format('create policy "Allow anon all %I" on public.%I for all using (true) with check (true)', tbl, tbl);
+    execute format('create policy "Allow anon all %I" on public.%I for all to anon, authenticated using (true) with check (true)', tbl, tbl);
   end loop;
 end $$;
 
@@ -220,6 +228,7 @@ on conflict (email) do nothing;
 
 -- RPC function for physical GPS hardware gateways (GT06 / Teltonika / Traccar forwarder)
 -- Call via Supabase REST: POST /rest/v1/rpc/ingest_gps_ping
+drop function if exists public.ingest_gps_ping(text, double precision, double precision, numeric, integer, boolean, numeric, numeric);
 create or replace function public.ingest_gps_ping(
   p_imei text,
   p_lat double precision,
@@ -228,7 +237,8 @@ create or replace function public.ingest_gps_ping(
   p_heading integer default 0,
   p_ignition boolean default false,
   p_car_voltage numeric default 12.6,
-  p_device_voltage numeric default 3.94
+  p_device_voltage numeric default 3.94,
+  p_address text default null
 )
 returns void
 language plpgsql
@@ -236,6 +246,9 @@ security definer
 as $$
 declare
   v_status text;
+  v_old_lat double precision;
+  v_old_lng double precision;
+  v_delta_km numeric := 0;
 begin
   if p_ignition and p_speed_kmh > 2 then
     v_status := 'running';
@@ -243,6 +256,29 @@ begin
     v_status := 'idle';
   else
     v_status := 'stopped';
+  end if;
+
+  select latitude, longitude
+  into v_old_lat, v_old_lng
+  from public.vehicles
+  where imei = p_imei
+  limit 1;
+
+  if v_old_lat is not null and v_old_lng is not null then
+    v_delta_km := round(
+      (6371 * acos(
+        least(1.0, greatest(-1.0,
+          cos(radians(v_old_lat)) * cos(radians(p_lat)) *
+          cos(radians(p_lng) - radians(v_old_lng)) +
+          sin(radians(v_old_lat)) * sin(radians(p_lat))
+        ))
+      ))::numeric,
+      3
+    );
+    -- Ignore tiny GPS drift (< 15m) or impossible jumps (> 50km)
+    if v_delta_km < 0.015 or v_delta_km > 50 then
+      v_delta_km := 0;
+    end if;
   end if;
 
   update public.vehicles
@@ -254,8 +290,12 @@ begin
     ignition = p_ignition,
     status = v_status,
     online = true,
+    today_distance_km = round((coalesce(today_distance_km, 0) + v_delta_km)::numeric, 2),
+    total_distance_km = round((coalesce(total_distance_km, 0) + v_delta_km)::numeric, 2),
+    fuel_today_l = round(((coalesce(today_distance_km, 0) + v_delta_km) * 0.085)::numeric, 2),
     car_voltage = coalesce(p_car_voltage, car_voltage),
     device_voltage = coalesce(p_device_voltage, device_voltage),
+    address = coalesce(nullif(p_address, ''), address),
     route_history = (
       select coalesce(jsonb_agg(elem), '[]'::jsonb)
       from (
@@ -271,3 +311,52 @@ begin
   where imei = p_imei;
 end;
 $$;
+
+grant execute on function public.ingest_gps_ping(text, double precision, double precision, numeric, integer, boolean, numeric, numeric, text) to anon, authenticated;
+
+-- RPC function for Traccar event forwarding (ignition, overspeed, geofence, offline)
+create or replace function public.ingest_traccar_event(
+  p_imei text,
+  p_title text,
+  p_message text,
+  p_type text default 'system',
+  p_online boolean default true
+)
+returns void
+language plpgsql
+security definer
+as $$
+declare
+  v_veh record;
+begin
+  select id, user_id, plate
+  into v_veh
+  from public.vehicles
+  where imei = p_imei
+  limit 1;
+
+  if v_veh.id is null then
+    return;
+  end if;
+
+  update public.vehicles
+  set online = p_online,
+      last_updated_iso = now()
+  where id = v_veh.id;
+
+  insert into public.alerts (
+    id, user_id, vehicle_plate, title, message, type, read, timestamp_iso
+  ) values (
+    'alt-' || extract(epoch from clock_timestamp())::bigint::text || '-' || floor(random() * 1000)::int::text,
+    v_veh.user_id,
+    v_veh.plate,
+    p_title,
+    p_message,
+    p_type,
+    false,
+    now()
+  );
+end;
+$$;
+
+grant execute on function public.ingest_traccar_event(text, text, text, text, boolean) to anon, authenticated;

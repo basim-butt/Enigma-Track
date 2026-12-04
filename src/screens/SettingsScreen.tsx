@@ -39,6 +39,7 @@ export const SettingsScreen: React.FC = () => {
   const navigation = useNavigation<SettingsNavProp>();
   const {
     user,
+    vehicles,
     signOut,
     syncStatus,
     unitSettings,
@@ -460,7 +461,10 @@ export const SettingsScreen: React.FC = () => {
             </View>
             <View style={styles.profileInfoBox}>
               <Text style={styles.profileInfoLine}>Account: Active Fleet Owner</Text>
-              <Text style={styles.profileInfoLine}>Vehicles Linked: 1 (AYV-138)</Text>
+              <Text style={styles.profileInfoLine}>
+                Vehicles Linked: {vehicles.length} (
+                {vehicles.map((v) => v.plate).join(', ') || 'None'})
+              </Text>
               <Text style={styles.profileInfoLine}>Support: {user.email}</Text>
             </View>
             <TouchableOpacity

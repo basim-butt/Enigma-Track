@@ -18,7 +18,7 @@ import { VoiceAlertTriggers } from '../types';
 
 export const VoiceAlertSettingsScreen: React.FC = () => {
   const navigation = useNavigation();
-  const { alertSettings, updateAlertSettings } = useApp();
+  const { alertSettings, updateAlertSettings, selectedVehicle } = useApp();
 
   const toggleTrigger = (key: keyof VoiceAlertTriggers) => {
     updateAlertSettings({
@@ -46,8 +46,8 @@ export const VoiceAlertSettingsScreen: React.FC = () => {
     Alert.alert(
       'Voice Alert Preview',
       isUrdu
-        ? 'آواز: "گاڑی AYV-138 کا انجن آن ہو گیا ہے"'
-        : 'Voice: "Vehicle AYV-138 ignition has turned ON."',
+        ? `آواز: "گاڑی ${selectedVehicle.plate} کا انجن آن ہو گیا ہے"`
+        : `Voice: "Vehicle ${selectedVehicle.plate} ignition has turned ON."`,
     );
   };
 

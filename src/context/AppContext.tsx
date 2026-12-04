@@ -97,14 +97,49 @@ const FALLBACK_USER: AuthUserProfile = {
   avatarLetter: 'U',
 };
 
+const EMPTY_VEHICLE_PLACEHOLDER: Vehicle = {
+  id: 'empty-placeholder',
+  plate: 'No Vehicle',
+  driverName: '',
+  modelLabel: 'GPS Tracker',
+  companyTag: 'Co.',
+  status: 'no_data',
+  online: false,
+  speedKmh: 0,
+  speedLimitKmh: 110,
+  ignition: false,
+  todayDistanceKm: 0,
+  totalDistanceKm: 0,
+  carVoltage: 0,
+  deviceVoltage: 0,
+  amcDaysInstalled: 0,
+  amcDaysLeft: 0,
+  amcDueRs: 0,
+  address: 'No GPS device assigned yet',
+  shortArea: 'Minchinabad Tehsil',
+  latitude: 30.1636,
+  longitude: 73.5685,
+  heading: 0,
+  lastUpdatedIso: new Date().toISOString(),
+  fuelTodayL: 0,
+  parkedDurationMinutes: 0,
+  todayPlaces: [],
+  yesterdayPlaces: [],
+  routeHistory: [],
+};
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [authUser, setAuthUser] = useState<AuthUserProfile | null>(null);
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(
     isSupabaseConfigured ? 'connecting' : 'local',
   );
-  const [vehicles, setVehicles] = useState<Vehicle[]>(INITIAL_VEHICLES);
-  const [selectedVehicleId, setSelectedVehicleId] = useState<string>(INITIAL_VEHICLES[0].id);
+  const [vehicles, setVehicles] = useState<Vehicle[]>(
+    isSupabaseConfigured ? [] : INITIAL_VEHICLES,
+  );
+  const [selectedVehicleId, setSelectedVehicleId] = useState<string>(
+    isSupabaseConfigured ? '' : INITIAL_VEHICLES[0].id,
+  );
   const [unitSettings, setUnitSettings] = useState<UnitSettings>({
     speedUnit: 'km/h',
     distanceUnit: 'km',
@@ -124,9 +159,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       lowBattery: false,
     },
   });
-  const [alerts, setAlerts] = useState<AlertItem[]>(INITIAL_ALERTS);
-  const [geofences, setGeofences] = useState<Geofence[]>(INITIAL_GEOFENCES);
-  const [oilChanges, setOilChanges] = useState<OilChangeRecord[]>(INITIAL_OIL_CHANGES);
+  const [alerts, setAlerts] = useState<AlertItem[]>(
+    isSupabaseConfigured ? [] : INITIAL_ALERTS,
+  );
+  const [geofences, setGeofences] = useState<Geofence[]>(
+    isSupabaseConfigured ? [] : INITIAL_GEOFENCES,
+  );
+  const [oilChanges, setOilChanges] = useState<OilChangeRecord[]>(
+    isSupabaseConfigured ? [] : INITIAL_OIL_CHANGES,
+  );
   const [weather] = useState<WeatherDay[]>(INITIAL_WEATHER);
   const [fuelPrices, setFuelPrices] = useState<FuelPrices>(INITIAL_FUEL_PRICES);
   const [isSimulating, setIsSimulating] = useState(false);
@@ -168,6 +209,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const signOut = useCallback(async () => {
     setIsSimulating(false);
     setAuthUser(null);
+    if (isSupabaseConfigured) {
+      setVehicles([]);
+      setAlerts([]);
+      setGeofences([]);
+      setOilChanges([]);
+      setSelectedVehicleId('');
+    }
     await AsyncStorage.removeItem(AUTH_STORAGE_KEY);
   }, []);
 
@@ -396,8 +444,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const selectedVehicle = useMemo(
-    () => vehicles.find((v) => v.id === selectedVehicleId) ?? vehicles[0] ?? INITIAL_VEHICLES[0],
-    [vehicles, selectedVehicleId],
+    () =>
+      vehicles.find((v) => v.id === selectedVehicleId) ??
+      vehicles[0] ?? {
+        ...EMPTY_VEHICLE_PLACEHOLDER,
+        driverName: authUser?.name ?? '',
+      },
+    [vehicles, selectedVehicleId, authUser],
   );
 
   const unreadAlertCount = useMemo(

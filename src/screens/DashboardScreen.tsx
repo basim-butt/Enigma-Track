@@ -447,30 +447,36 @@ export const DashboardScreen: React.FC = () => {
             </TouchableOpacity>
           </View>
 
-          {vehicles.map((veh) => (
-            <TouchableOpacity
-              key={veh.id}
-              style={styles.recentVehRow}
-              onPress={() => {
-                selectVehicle(veh.id);
-                navigation.navigate('LiveMap', { focusVehicleId: veh.id });
-              }}
-            >
-              <View style={styles.recentCarBox}>
-                <Ionicons name="car-sport" size={20} color={COLORS.primary} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.recentPlate}>{veh.plate}</Text>
-                <Text style={styles.recentDriver}>{veh.driverName}</Text>
-              </View>
-              <View style={styles.recentRight}>
-                <StatusBadge status={veh.status} />
-                <Text style={styles.recentSpeed}>
-                  {formatSpeed(veh.speedKmh, unitSettings.speedUnit)}
-                </Text>
-              </View>
-            </TouchableOpacity>
-          ))}
+          {vehicles.length === 0 ? (
+            <Text style={{ fontSize: 13, color: COLORS.textSecondary, paddingVertical: 8 }}>
+              No vehicles assigned to your account yet.
+            </Text>
+          ) : (
+            vehicles.map((veh) => (
+              <TouchableOpacity
+                key={veh.id}
+                style={styles.recentVehRow}
+                onPress={() => {
+                  selectVehicle(veh.id);
+                  navigation.navigate('LiveMap', { focusVehicleId: veh.id });
+                }}
+              >
+                <View style={styles.recentCarBox}>
+                  <Ionicons name="car-sport" size={20} color={COLORS.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.recentPlate}>{veh.plate}</Text>
+                  <Text style={styles.recentDriver}>{veh.driverName}</Text>
+                </View>
+                <View style={styles.recentRight}>
+                  <StatusBadge status={veh.status} />
+                  <Text style={styles.recentSpeed}>
+                    {formatSpeed(veh.speedKmh, unitSettings.speedUnit)}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ))
+          )}
         </Card>
       </ScrollView>
 

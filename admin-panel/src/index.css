@@ -96,6 +96,7 @@ select {
 }
 
 .nav-item {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 11px;
@@ -129,14 +130,27 @@ select {
 }
 
 .topbar {
-  height: 66px;
+  min-height: 66px;
   background: var(--card);
   border-bottom: 1px solid var(--border);
-  padding: 0 24px;
+  padding: 10px 24px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
+}
+
+.monitor-grid {
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  gap: 18px;
+}
+
+@media (max-width: 1024px) {
+  .monitor-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .content {

@@ -108,6 +108,19 @@ export function App() {
   const [petrolInput, setPetrolInput] = useState('252.10');
   const [dieselInput, setDieselInput] = useState('258.43');
   const [fuelSavedMsg, setFuelSavedMsg] = useState('');
+  const [actionFeedback, setActionFeedback] = useState<{
+    type: 'error' | 'success';
+    text: string;
+  } | null>(null);
+
+  const showError = useCallback((text: string) => {
+    setActionFeedback({ type: 'error', text });
+  }, []);
+
+  const showSuccess = useCallback((text: string) => {
+    setActionFeedback({ type: 'success', text });
+    setTimeout(() => setActionFeedback(null), 3500);
+  }, []);
 
   const loadAll = useCallback(async () => {
     if (!isSupabaseConfigured || !supabase) return;
@@ -120,13 +133,36 @@ export function App() {
       supabase.from('fuel_prices').select('*').limit(1).maybeSingle(),
     ]);
 
+    const firstErr =
+      vRes.error || pRes.error || aRes.error || gRes.error || oRes.error || fRes.error;
+    if (firstErr) {
+      showError(
+        `Supabase database error: ${firstErr.message}. Run supabase/schema.sql in Supabase SQL Editor.`,
+      );
+      return;
+    }
+
     if (vRes.data) {
-      setVehicles(vRes.data as Vehicle[]);
-      if (!selectedVehicleId && vRes.data[0]) {
-        setSelectedVehicleId(vRes.data[0].id);
+      const list = vRes.data as Vehicle[];
+      setVehicles(list);
+      if (list[0]) {
+        setSelectedVehicleId((prev) => prev ?? list[0].id);
+        setAlertVehicleId((prev) => prev || list[0].id);
+        setOilVehicleId((prev) => prev || list[0].id);
       }
     }
-    if (pRes.data) setProfiles(pRes.data as Profile[]);
+    if (pRes.data) {
+      const pList = pRes.data as Profile[];
+      setProfiles(pList);
+      if (pList[0]) {
+        setNewAssignedUserId((prev) =>
+          pList.some((p) => p.id === prev) ? prev : pList[0].id,
+        );
+        setGeoUserId((prev) =>
+          pList.some((p) => p.id === prev) ? prev : pList[0].id,
+        );
+      }
+    }
     if (aRes.data) setAlerts(aRes.data as AlertItem[]);
     if (gRes.data) setGeofences(gRes.data as Geofence[]);
     if (oRes.data) setOilChanges(oRes.data as OilChangeRecord[]);
@@ -136,7 +172,7 @@ export function App() {
       setPetrolInput(String(f.petrol_pkr));
       setDieselInput(String(f.diesel_pkr));
     }
-  }, [selectedVehicleId]);
+  }, [showError]);
 
   useEffect(() => {
     if (!authedEmail || !isSupabaseConfigured || !supabase) return;
@@ -269,10 +305,13 @@ export function App() {
   };
 
   const toggleVehicleIgnition = async (veh: Vehicle) => {
-    if (!supabase) return;
+    if (!supabase) {
+      showError('Supabase is not connected. Add env vars in Vercel and Redeploy.');
+      return;
+    }
     const nextIgn = !veh.ignition;
     const nextStatus: VehicleStatus = nextIgn ? 'running' : 'stopped';
-    await supabase
+    const { error } = await supabase
       .from('vehicles')
       .update({
         ignition: nextIgn,
@@ -281,15 +320,35 @@ export function App() {
         last_updated_iso: new Date().toISOString(),
       })
       .eq('id', veh.id);
+    if (error) showError(`Ignition update failed: ${error.message}`);
+    else {
+      showSuccess(`${veh.plate} ignition turned ${nextIgn ? 'ON' : 'OFF'}.`);
+      void loadAll();
+    }
   };
 
   const handleAddVehicle = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supabase || !newPlate.trim() || !newImei.trim()) return;
+    if (!supabase) {
+      showError(
+        'Supabase is not connected. Add EXPO_PUBLIC_SUPABASE_URL & EXPO_PUBLIC_SUPABASE_ANON_KEY in Vercel and Redeploy.',
+      );
+      return;
+    }
+    if (!newPlate.trim() || !newImei.trim()) {
+      showError('Please enter both Name/Plate and Identifier (IMEI).');
+      return;
+    }
+    if (profiles.length === 0) {
+      showError('Create at least one user account first (or run supabase/schema.sql).');
+      return;
+    }
     const id = `veh-${newPlate.trim().toLowerCase().replace(/[^a-z0-9]/g, '-')}-${Date.now()}`;
-    const targetUserId = newAssignedUserId || profiles[0]?.id || 'umer138';
+    const targetUserId = profiles.some((p) => p.id === newAssignedUserId)
+      ? newAssignedUserId
+      : profiles[0].id;
     const assignedProfile = profiles.find((p) => p.id === targetUserId);
-    await supabase.from('vehicles').insert({
+    const { error } = await supabase.from('vehicles').insert({
       id,
       user_id: targetUserId,
       imei: newImei.trim(),
@@ -323,24 +382,44 @@ export function App() {
       yesterday_places: [],
       route_history: [],
     });
+    if (error) {
+      showError(`Could not add vehicle: ${error.message}`);
+      return;
+    }
     setNewPlate('');
     setNewImei('');
     setNewSimNumber('');
     setNewDriver('');
     setAddModalTab('required');
     setShowAddVehicle(false);
+    showSuccess('Device added and synced to Supabase!');
+    void loadAll();
   };
 
   const handleDeleteVehicle = async (id: string) => {
     if (!supabase) return;
-    await supabase.from('vehicles').delete().eq('id', id);
+    const { error } = await supabase.from('vehicles').delete().eq('id', id);
+    if (error) showError(`Delete failed: ${error.message}`);
+    else {
+      showSuccess('Vehicle deleted.');
+      void loadAll();
+    }
   };
 
   const handleAddUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supabase || !newUserName.trim() || !newUsername.trim() || !newUserPassword.trim()) return;
-    const cleanUsername = newUsername.trim().toLowerCase();
-    await supabase.from('profiles').insert({
+    if (!supabase) {
+      showError(
+        'Supabase is not connected. Add EXPO_PUBLIC_SUPABASE_URL & EXPO_PUBLIC_SUPABASE_ANON_KEY in Vercel and Redeploy.',
+      );
+      return;
+    }
+    if (!newUserName.trim() || !newUsername.trim() || !newUserPassword.trim()) {
+      showError('Please enter Name, Username, and Password.');
+      return;
+    }
+    const cleanUsername = newUsername.trim().toLowerCase().replace(/\s+/g, '');
+    const { error } = await supabase.from('profiles').insert({
       id: cleanUsername,
       name: newUserName.trim().toUpperCase(),
       username: cleanUsername,
@@ -348,52 +427,97 @@ export function App() {
       email: newUserEmail.trim() || `${cleanUsername}@enigmatrack.com`,
       avatar_letter: newUserName.trim()[0].toUpperCase(),
     });
-    await supabase.from('user_settings').upsert({ user_id: cleanUsername });
+    if (error) {
+      showError(`Could not create user: ${error.message}`);
+      return;
+    }
+    const { error: settingsErr } = await supabase
+      .from('user_settings')
+      .upsert({ user_id: cleanUsername });
+    if (settingsErr) {
+      showError(`User created, but settings failed: ${settingsErr.message}`);
+      return;
+    }
     setNewUserName('');
     setNewUsername('');
     setNewUserPassword('');
     setNewUserEmail('');
+    showSuccess(`User @${cleanUsername} created and synced!`);
+    void loadAll();
   };
 
   const handleDeleteUser = async (id: string) => {
     if (!supabase || id === 'umer138') return;
-    await supabase.from('profiles').delete().eq('id', id);
+    const { error } = await supabase.from('profiles').delete().eq('id', id);
+    if (error) showError(`Delete user failed: ${error.message}`);
+    else {
+      showSuccess(`User @${id} removed.`);
+      void loadAll();
+    }
   };
 
   const handleBroadcastAlert = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supabase || !alertTitle.trim() || !alertMsg.trim()) return;
+    if (!supabase) {
+      showError('Supabase is not connected.');
+      return;
+    }
+    if (!alertTitle.trim() || !alertMsg.trim()) return;
     const targetVeh = vehicles.find((v) => v.id === alertVehicleId) ?? vehicles[0];
-    await supabase.from('alerts').insert({
+    const targetUserId = targetVeh?.user_id ?? profiles[0]?.id;
+    if (!targetUserId) {
+      showError('No user account found to receive alert.');
+      return;
+    }
+    const { error } = await supabase.from('alerts').insert({
       id: `alt-${Date.now()}`,
-      user_id: targetVeh?.user_id ?? profiles[0]?.id ?? 'umer138',
-      vehicle_plate: targetVeh?.plate ?? 'AYV-138',
+      user_id: targetUserId,
+      vehicle_plate: targetVeh?.plate ?? 'SYSTEM',
       title: alertTitle.trim(),
       message: alertMsg.trim(),
       type: alertType,
       read: false,
       timestamp_iso: new Date().toISOString(),
     });
-    setAlertTitle('');
-    setAlertMsg('');
+    if (error) showError(`Alert failed: ${error.message}`);
+    else {
+      setAlertTitle('');
+      setAlertMsg('');
+      showSuccess('Alert sent to mobile app!');
+      void loadAll();
+    }
   };
 
   const handleMarkAlertRead = async (id: string) => {
     if (!supabase) return;
-    await supabase.from('alerts').update({ read: true }).eq('id', id);
+    const { error } = await supabase.from('alerts').update({ read: true }).eq('id', id);
+    if (error) showError(`Mark read failed: ${error.message}`);
+    else void loadAll();
   };
 
   const handleDeleteAlert = async (id: string) => {
     if (!supabase) return;
-    await supabase.from('alerts').delete().eq('id', id);
+    const { error } = await supabase.from('alerts').delete().eq('id', id);
+    if (error) showError(`Delete alert failed: ${error.message}`);
+    else void loadAll();
   };
 
   const handleAddGeofence = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supabase || !geoName.trim()) return;
-    const targetUserId = geoUserId || profiles[0]?.id || 'umer138';
+    if (!supabase) {
+      showError('Supabase is not connected.');
+      return;
+    }
+    if (!geoName.trim()) return;
+    const targetUserId = profiles.some((p) => p.id === geoUserId)
+      ? geoUserId
+      : profiles[0]?.id;
+    if (!targetUserId) {
+      showError('Create a user account first.');
+      return;
+    }
     const veh = vehicles.find((v) => v.user_id === targetUserId) ?? vehicles[0];
-    await supabase.from('geofences').insert({
+    const { error } = await supabase.from('geofences').insert({
       id: `geo-${Date.now()}`,
       user_id: targetUserId,
       name: geoName.trim(),
@@ -404,16 +528,28 @@ export function App() {
       alert_on_enter: true,
       alert_on_exit: true,
     });
-    setGeoName('');
+    if (error) showError(`Could not create geofence: ${error.message}`);
+    else {
+      setGeoName('');
+      showSuccess('Geofence created and synced!');
+      void loadAll();
+    }
   };
 
   const handleAddOilChange = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supabase || !oilBrand.trim()) return;
+    if (!supabase) {
+      showError('Supabase is not connected.');
+      return;
+    }
+    if (!oilBrand.trim()) return;
     const targetVeh = vehicles.find((v) => v.id === oilVehicleId) ?? vehicles[0];
-    if (!targetVeh) return;
+    if (!targetVeh) {
+      showError('Add a vehicle first before logging oil changes.');
+      return;
+    }
     const odo = parseFloat(oilOdo) || Number(targetVeh.total_distance_km) || 0;
-    await supabase.from('oil_changes').insert({
+    const { error } = await supabase.from('oil_changes').insert({
       id: `oil-${Date.now()}`,
       user_id: targetVeh.user_id,
       vehicle_id: targetVeh.id,
@@ -424,31 +560,52 @@ export function App() {
       cost_rs: parseInt(oilCost, 10) || 6800,
       notes: 'Added from Admin Portal.',
     });
-    setOilBrand('');
-    setOilOdo('');
+    if (error) showError(`Oil log failed: ${error.message}`);
+    else {
+      setOilBrand('');
+      setOilOdo('');
+      showSuccess('Oil change logged and synced!');
+      void loadAll();
+    }
   };
 
   const handleToggleGeofence = async (geo: Geofence) => {
     if (!supabase) return;
-    await supabase.from('geofences').update({ active: !geo.active }).eq('id', geo.id);
+    const { error } = await supabase
+      .from('geofences')
+      .update({ active: !geo.active })
+      .eq('id', geo.id);
+    if (error) showError(`Toggle failed: ${error.message}`);
+    else void loadAll();
   };
 
   const handleDeleteGeofence = async (id: string) => {
     if (!supabase) return;
-    await supabase.from('geofences').delete().eq('id', id);
+    const { error } = await supabase.from('geofences').delete().eq('id', id);
+    if (error) showError(`Delete geofence failed: ${error.message}`);
+    else void loadAll();
   };
 
   const handleSaveFuelPrices = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supabase) return;
-    await supabase.from('fuel_prices').upsert({
+    if (!supabase) {
+      showError('Supabase is not connected.');
+      return;
+    }
+    const { error } = await supabase.from('fuel_prices').upsert({
       id: fuelPrice.id || 'pk-default',
       petrol_pkr: parseFloat(petrolInput) || 252.1,
       diesel_pkr: parseFloat(dieselInput) || 258.43,
       updated_at: new Date().toISOString(),
     });
-    setFuelSavedMsg('Updated & synced to all mobile apps!');
-    setTimeout(() => setFuelSavedMsg(''), 3000);
+    if (error) {
+      showError(`Fuel price update failed: ${error.message}`);
+    } else {
+      setFuelSavedMsg('Updated & synced to all mobile apps!');
+      showSuccess('Fuel prices synced!');
+      setTimeout(() => setFuelSavedMsg(''), 3000);
+      void loadAll();
+    }
   };
 
   const stats = useMemo(() => {
@@ -460,6 +617,12 @@ export function App() {
       unreadAlerts: alerts.filter((a) => !a.read).length,
     };
   }, [vehicles, alerts]);
+
+  const statusBadgeClass = (status: VehicleStatus) => {
+    if (status === 'running') return 'badge-running';
+    if (status === 'idle') return 'badge-idle';
+    return 'badge-stopped';
+  };
 
   if (!authedEmail) {
     return (
@@ -590,7 +753,7 @@ export function App() {
       {/* Main Content */}
       <div className="main-area">
         <header className="topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>
               {navItems.find((n) => n.id === activeTab)?.label}
             </h2>
@@ -630,6 +793,38 @@ export function App() {
         </header>
 
         <main className="content">
+          {actionFeedback && (
+            <div
+              style={{
+                padding: '12px 16px',
+                borderRadius: 12,
+                marginBottom: 16,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                fontWeight: 600,
+                fontSize: 13,
+                background: actionFeedback.type === 'error' ? '#FEF2F2' : '#ECFDF5',
+                color: actionFeedback.type === 'error' ? '#DC2626' : '#16A34A',
+                border: `1px solid ${actionFeedback.type === 'error' ? '#FECACA' : '#BBF7D0'}`,
+              }}
+            >
+              <span>{actionFeedback.text}</span>
+              <button
+                onClick={() => setActionFeedback(null)}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  cursor: 'pointer',
+                  fontSize: 16,
+                  color: 'inherit',
+                }}
+              >
+                ×
+              </button>
+            </div>
+          )}
+
           {/* Stats Strip */}
           <div className="stats-grid">
             <div className="card">
@@ -657,7 +852,7 @@ export function App() {
           </div>
 
           {activeTab === 'monitor' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '340px 1fr', gap: 18 }}>
+            <div className="monitor-grid">
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <strong style={{ fontSize: 15 }}>Active Vehicles</strong>
@@ -671,49 +866,55 @@ export function App() {
                   </button>
                 </div>
 
-                {vehicles.map((veh) => (
-                  <div
-                    key={veh.id}
-                    onClick={() => setSelectedVehicleId(veh.id)}
-                    style={{
-                      padding: 12,
-                      borderRadius: 12,
-                      border:
-                        selectedVehicleId === veh.id
-                          ? '2px solid #D92B3A'
-                          : '1px solid #E5E7EB',
-                      cursor: 'pointer',
-                      background: selectedVehicleId === veh.id ? '#FFFBFB' : '#fff',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong>{veh.plate}</strong>
-                      <span className={`badge badge-${veh.status === 'running' ? 'running' : veh.status === 'idle' ? 'idle' : 'stopped'}`}>
-                        {veh.status.toUpperCase()}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 12, color: '#6B7280', marginTop: 4 }}>
-                      Driver: {veh.driver_name} · {veh.speed_kmh} km/h · Ign:{' '}
-                      {veh.ignition ? 'ON' : 'OFF'}
-                    </div>
-                    <div style={{ fontSize: 11, color: '#9CA3AF', marginTop: 4 }}>
-                      {veh.address}
-                    </div>
-                    <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
-                      <button
-                        className="btn btn-secondary"
-                        style={{ flex: 1, padding: '6px 8px', fontSize: 12 }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void toggleVehicleIgnition(veh);
-                        }}
-                      >
-                        <Key size={13} />
-                        {veh.ignition ? 'Turn OFF' : 'Turn ON'}
-                      </button>
-                    </div>
+                {vehicles.length === 0 ? (
+                  <div style={{ fontSize: 13, color: '#6B7280', padding: '12px 0' }}>
+                    No vehicles loaded yet. Add a device in Vehicles &amp; Devices.
                   </div>
-                ))}
+                ) : (
+                  vehicles.map((veh) => (
+                    <div
+                      key={veh.id}
+                      onClick={() => setSelectedVehicleId(veh.id)}
+                      style={{
+                        padding: 12,
+                        borderRadius: 12,
+                        border:
+                          selectedVehicleId === veh.id
+                            ? '2px solid #D92B3A'
+                            : '1px solid #E5E7EB',
+                        cursor: 'pointer',
+                        background: selectedVehicleId === veh.id ? '#FFFBFB' : '#fff',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <strong>{veh.plate}</strong>
+                        <span className={`badge ${statusBadgeClass(veh.status)}`}>
+                          {veh.status.toUpperCase()}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12, color: '#6B7280', marginTop: 4 }}>
+                        Driver: {veh.driver_name} · {veh.speed_kmh} km/h · Ign:{' '}
+                        {veh.ignition ? 'ON' : 'OFF'}
+                      </div>
+                      <div style={{ fontSize: 11, color: '#9CA3AF', marginTop: 4 }}>
+                        {veh.address}
+                      </div>
+                      <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
+                        <button
+                          className="btn btn-secondary"
+                          style={{ flex: 1, padding: '6px 8px', fontSize: 12 }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void toggleVehicleIgnition(veh);
+                          }}
+                        >
+                          <Key size={13} />
+                          {veh.ignition ? 'Turn OFF' : 'Turn ON'}
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
 
               <div className="card" style={{ padding: 10, minHeight: 500 }}>
@@ -860,11 +1061,15 @@ export function App() {
                               value={newAssignedUserId}
                               onChange={(e) => setNewAssignedUserId(e.target.value)}
                             >
-                              {profiles.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.name} (@{p.username})
-                                </option>
-                              ))}
+                              {profiles.length === 0 ? (
+                                <option value="">No users yet — create a user first</option>
+                              ) : (
+                                profiles.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name} (@{p.username})
+                                  </option>
+                                ))
+                              )}
                             </select>
                           </div>
                         </>
@@ -967,7 +1172,7 @@ export function App() {
                       <th>Plate / Name</th>
                       <th>IMEI</th>
                       <th>Model</th>
-                      <th>Driver</th>
+                      <th>Owner</th>
                       <th>Status</th>
                       <th>Speed / Limit</th>
                       <th>Ignition</th>
@@ -981,9 +1186,9 @@ export function App() {
                         <td><strong>{v.plate}</strong></td>
                         <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{v.imei ?? '—'}</td>
                         <td>{v.device_model ?? 'GT06N'}</td>
-                        <td>{v.driver_name}</td>
+                        <td>{v.driver_name} (@{v.user_id})</td>
                         <td>
-                          <span className={`badge badge-${v.status === 'running' ? 'running' : v.status === 'idle' ? 'idle' : 'stopped'}`}>
+                          <span className={`badge ${statusBadgeClass(v.status)}`}>
                             {v.status.toUpperCase()}
                           </span>
                         </td>
